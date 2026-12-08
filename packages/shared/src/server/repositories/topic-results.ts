@@ -39,6 +39,7 @@ import {
   uniqCombinedIf,
 } from "../query-ast/extensions";
 import {
+  type ClickHouseDatabase,
   type TopicAssignmentsRow,
   type TopicFacetSummariesRow,
 } from "../query-ast/schema";
@@ -890,6 +891,40 @@ function assignmentScopeColumns(
 }
 
 /**
+ * The summary belongs to the ARRAY JOIN's `rule_id`: listed in `rule_ids`,
+ * or assigned to it by one of `runIds`. Fit samples and snapshot
+ * re-summaries can lack the rule in `rule_ids`; assigned to its run, they
+ * count as `assignedAny` does.
+ *
+ *     has(s.rule_ids, rule_id) OR (s.facet_id, s.unit_hash, rule_id) IN
+ *       (SELECT a.facet_id, a.unit_hash, a.rule_id FROM topic_assignments AS a
+ *         WHERE … AND a.clustering_run_id IN {runIds})
+ */
+function inScopedRule(
+  eb: ExpressionBuilder<
+    ClickHouseDatabase & { s: TopicFacetSummariesRow },
+    "s"
+  >,
+  window: CountWindow,
+  facetIds: string[],
+  runIds: string[],
+): Expression<SqlBool> {
+  return eb.or([
+    has(eb.ref("s.rule_ids"), aliasRef<string>("rule_id")),
+    eb(
+      eb.refTuple("s.facet_id", "s.unit_hash", aliasRef<string>("rule_id")),
+      "in",
+      eb
+        .selectFrom("topic_assignments as a")
+        .select(["a.facet_id", "a.unit_hash", "a.rule_id"])
+        .$call(countScope(assignmentScopeColumns, window, facetIds))
+        .where("a.clustering_run_id", "in", runIds)
+        .$asTuple("facet_id", "unit_hash", "rule_id"),
+    ),
+  ]);
+}
+
+/**
  * Distinct traces per facet of `versionByFacet` and summary state; `usable`
  * counts complete summaries of the facet's version there. With `scope`, one
  * row per facet and rule:
@@ -913,93 +948,71 @@ function summaryCountsQuery(args: {
     eb: ExpressionBuilder<{ s: TopicFacetSummariesRow }, "s">,
     value: TopicSummaryState,
   ) => eb("s.processing_state", "=", literal(value));
-  return (
-    getClickhouseKysely()
-      .selectFrom("topic_facet_summaries as s")
-      .$if(scope !== undefined, (qb) =>
-        qb.$call(
-          arrayJoin(() => ({
-            rule_id: typedValue<string[]>(scope!.ruleIds, "Array(String)"),
-          })),
-        ),
-      )
-      .select("s.facet_id as facet_id")
-      .$if(scope !== undefined, (qb) =>
-        qb.select(aliasRef<string>("rule_id").as("rule_id")),
-      )
-      .select((eb) => [
-        uniqCombined(eb.ref("s.unit_hash")).as("total"),
-        uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "complete")).as(
-          "complete",
-        ),
-        uniqCombinedIf(
-          eb.ref("s.unit_hash"),
-          eb.and([
-            state(eb, "complete"),
-            eb(
-              "s.facet_version",
-              "=",
-              arrayElement(
-                typedValue<number[]>(versions, "Array(UInt32)"),
-                indexOf(
-                  typedValue<string[]>(facetIds, "Array(String)"),
-                  eb.ref("s.facet_id"),
-                ),
+  return getClickhouseKysely()
+    .selectFrom("topic_facet_summaries as s")
+    .$if(scope !== undefined, (qb) =>
+      qb.$call(
+        arrayJoin(() => ({
+          rule_id: typedValue<string[]>(scope!.ruleIds, "Array(String)"),
+        })),
+      ),
+    )
+    .select("s.facet_id as facet_id")
+    .$if(scope !== undefined, (qb) =>
+      qb.select(aliasRef<string>("rule_id").as("rule_id")),
+    )
+    .select((eb) => [
+      uniqCombined(eb.ref("s.unit_hash")).as("total"),
+      uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "complete")).as(
+        "complete",
+      ),
+      uniqCombinedIf(
+        eb.ref("s.unit_hash"),
+        eb.and([
+          state(eb, "complete"),
+          eb(
+            "s.facet_version",
+            "=",
+            arrayElement(
+              typedValue<number[]>(versions, "Array(UInt32)"),
+              indexOf(
+                typedValue<string[]>(facetIds, "Array(String)"),
+                eb.ref("s.facet_id"),
               ),
             ),
-          ]),
-        ).as("usable"),
-        uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "not_applicable")).as(
-          "not_applicable",
-        ),
-        uniqCombinedIf(
-          eb.ref("s.unit_hash"),
-          state(eb, "insufficient_input"),
-        ).as("insufficient_input"),
-        uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "empty_input")).as(
-          "empty_input",
-        ),
-        uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "input_too_large")).as(
-          "input_too_large",
-        ),
-      ])
-      .$call(
-        countScope(
-          (eb) => ({
-            unitStartTime: eb.ref("s.unit_start_time"),
-            isTrace: eb("s.unit_type", "=", literal("trace")),
-            facetId: eb.ref("s.facet_id"),
-            environment: eb.ref("s.environment"),
-          }),
-          window,
-          facetIds,
-        ),
-      )
-      // Fit samples and snapshot re-summaries can lack the rule in `rule_ids`; assigned to its run, they count as `assignedAny` does.
-      .$if(scope !== undefined, (qb) =>
-        qb.where((eb) =>
-          eb.or([
-            has(eb.ref("s.rule_ids"), aliasRef<string>("rule_id")),
-            eb(
-              eb.refTuple(
-                "s.facet_id",
-                "s.unit_hash",
-                aliasRef<string>("rule_id"),
-              ),
-              "in",
-              eb
-                .selectFrom("topic_assignments as a")
-                .select(["a.facet_id", "a.unit_hash", "a.rule_id"])
-                .$call(countScope(assignmentScopeColumns, window, facetIds))
-                .where("a.clustering_run_id", "in", scope!.runIds)
-                .$asTuple("facet_id", "unit_hash", "rule_id"),
-            ),
-          ]),
-        ),
-      )
-      .groupBy("s.facet_id")
-      .$if(scope !== undefined, (qb) => qb.groupBy(aliasRef("rule_id")))
-  );
+          ),
+        ]),
+      ).as("usable"),
+      uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "not_applicable")).as(
+        "not_applicable",
+      ),
+      uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "insufficient_input")).as(
+        "insufficient_input",
+      ),
+      uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "empty_input")).as(
+        "empty_input",
+      ),
+      uniqCombinedIf(eb.ref("s.unit_hash"), state(eb, "input_too_large")).as(
+        "input_too_large",
+      ),
+    ])
+    .$call(
+      countScope(
+        (eb) => ({
+          unitStartTime: eb.ref("s.unit_start_time"),
+          isTrace: eb("s.unit_type", "=", literal("trace")),
+          facetId: eb.ref("s.facet_id"),
+          environment: eb.ref("s.environment"),
+        }),
+        window,
+        facetIds,
+      ),
+    )
+    .$if(scope !== undefined, (qb) =>
+      qb.where((eb) => inScopedRule(eb, window, facetIds, scope!.runIds)),
+    )
+    .groupBy("s.facet_id")
+    .$if(scope !== undefined, (qb) => qb.groupBy(aliasRef("rule_id")));
 }
 
 /**

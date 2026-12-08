@@ -1,9 +1,8 @@
 /**
  * Array functions.
  */
-import { ExpressionWrapper, type Expression, type SqlBool } from "kysely";
-import { ArrayIndexNode, asOperationNode } from "../nodes";
-import { type ChExpression, functionCall } from "./builders";
+import { type Expression, type SqlBool } from "kysely";
+import { type ChExpression, functionCall, indexNode } from "./builders";
 
 /** ClickHouse `indexOf(array, element)`: 1-based position, 0 when absent. */
 export function indexOf<T>(
@@ -21,11 +20,7 @@ export function arrayElement<T>(
   array: Expression<T[]>,
   index: Expression<number>,
 ): ChExpression<T> {
-  return new ExpressionWrapper(
-    asOperationNode(
-      ArrayIndexNode.create(array.toOperationNode(), index.toOperationNode()),
-    ),
-  );
+  return indexNode(array, index);
 }
 
 /** ClickHouse `length(array)`. */

@@ -1,8 +1,32 @@
 /**
  * Array functions.
  */
-import { type Expression, type SqlBool } from "kysely";
+import { ExpressionWrapper, type Expression, type SqlBool } from "kysely";
+import { ArrayIndexNode, asOperationNode } from "../nodes";
 import { type ChExpression, functionCall } from "./builders";
+
+/** ClickHouse `indexOf(array, element)`: 1-based position, 0 when absent. */
+export function indexOf<T>(
+  array: Expression<T[]>,
+  element: Expression<T>,
+): ChExpression<number> {
+  return functionCall("indexOf", [array, element]);
+}
+
+/**
+ * ClickHouse array subscript `array[index]`, `index` 1-based. Index 0 or
+ * past the end yields the element type's default (`0`, `''`), not an error.
+ */
+export function arrayElement<T>(
+  array: Expression<T[]>,
+  index: Expression<number>,
+): ChExpression<T> {
+  return new ExpressionWrapper(
+    asOperationNode(
+      ArrayIndexNode.create(array.toOperationNode(), index.toOperationNode()),
+    ),
+  );
+}
 
 /** ClickHouse `length(array)`. */
 export function arrayLength(

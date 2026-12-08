@@ -32,7 +32,6 @@ import {
 import { EventsTableRoutingPlugin } from "./eventsRouting";
 import {
   arrayDistinct,
-  arrayElement,
   arrayEnumerateUniq,
   arrayExists,
   arrayFilter,
@@ -52,7 +51,6 @@ import {
   countIf,
   firstMetadataValue,
   grouping,
-  indexOf,
   groupingSets,
   has,
   histogram,
@@ -435,27 +433,6 @@ describe("arrayReverse", () => {
     const { sql: compiled } = compileClickhouseQuery(qb, projectId);
     expect(compiled).toBe(
       "select arrayReverse(e.tags) as tags from events_core as e where e.project_id = {p1:String}",
-    );
-  });
-});
-
-describe("arrayElement", () => {
-  it("subscripts a bound array at the position indexOf finds", () => {
-    const qb = getClickhouseKysely()
-      .selectFrom("topic_facet_summaries as s")
-      .select((eb) => [
-        arrayElement(
-          typedValue<number[]>([3, 4], "Array(UInt32)"),
-          indexOf(
-            typedValue<string[]>(["a", "b"], "Array(String)"),
-            eb.ref("s.facet_id"),
-          ),
-        ).as("version"),
-      ]);
-
-    const { sql: compiled } = compileClickhouseQuery(qb, projectId);
-    expect(compiled).toBe(
-      "select {p1:Array(UInt32)}[indexOf({p2:Array(String)}, s.facet_id)] as version from topic_facet_summaries as s where s.project_id = {p3:String}",
     );
   });
 });

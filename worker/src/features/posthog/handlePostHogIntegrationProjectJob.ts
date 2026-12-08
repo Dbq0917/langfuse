@@ -14,6 +14,7 @@ import {
   recordIncrement,
   dispatchProjectNotification,
   fetchWithSecureRedirects,
+  classifyCustomerFault,
 } from "@langfuse/shared/src/server";
 import {
   buildAnalyticsRedirectOptions,
@@ -32,7 +33,6 @@ import { PostHog } from "posthog-node";
 import { recordExportVolume } from "../../services/exportVolumeMetric";
 import { isExportCaughtUp } from "../../services/exportStalenessMetric";
 import { assertExportSourceWritable } from "../exportWriteModeGuard";
-import { classifyCustomerFault } from "../integrations/customerFaultClassification";
 import { env, v4WritesToLegacyTables } from "../../env";
 
 // Counter for PostHog integrations auto-disabled after a deterministic

@@ -890,9 +890,9 @@ function assignmentScopeColumns(
 }
 
 /**
- * Distinct traces per facet and summary state; `usable` counts complete
- * summaries of the facet's version in `versions` (same order as
- * `facetIds`). With `scope`, one row per facet and rule:
+ * Distinct traces per facet of `versionByFacet` and summary state; `usable`
+ * counts complete summaries of the facet's version there. With `scope`, one
+ * row per facet and rule:
  *
  *     SELECT facet_id, rule_id, uniqCombined(unit_hash) AS total, …
  *     FROM topic_facet_summaries ARRAY JOIN {ruleIds} AS rule_id
@@ -903,11 +903,12 @@ function assignmentScopeColumns(
  */
 function summaryCountsQuery(args: {
   window: CountWindow;
-  facetIds: string[];
-  versions: number[];
+  versionByFacet: Map<string, number>;
   scope?: { ruleIds: string[]; runIds: string[] };
 }) {
-  const { window, facetIds, versions, scope } = args;
+  const { window, versionByFacet, scope } = args;
+  const facetIds = [...versionByFacet.keys()];
+  const versions = [...versionByFacet.values()];
   const state = (
     eb: ExpressionBuilder<{ s: TopicFacetSummariesRow }, "s">,
     value: TopicSummaryState,
@@ -1092,27 +1093,20 @@ export async function getTopicResultCounts(input: {
     }
   }
 
-  const unscopedFacetIds = [...unscopedByFacet.keys()];
-  const scopedFacetIds = [...scopedByFacet.keys()];
   const nonEmptyRunIds = [...runIds];
 
   const [unscopedSummaries, scopedSummaries, assignments] = await Promise.all([
-    unscopedFacetIds.length > 0
+    unscopedByFacet.size > 0
       ? queryClickhouseAst(
-          summaryCountsQuery({
-            window,
-            facetIds: unscopedFacetIds,
-            versions: [...unscopedByFacet.values()],
-          }),
+          summaryCountsQuery({ window, versionByFacet: unscopedByFacet }),
           readOptions,
         )
       : [],
-    scopedFacetIds.length > 0 && scopedRuleIds.size > 0
+    scopedByFacet.size > 0 && scopedRuleIds.size > 0
       ? queryClickhouseAst(
           summaryCountsQuery({
             window,
-            facetIds: scopedFacetIds,
-            versions: [...scopedByFacet.values()],
+            versionByFacet: scopedByFacet,
             scope: { ruleIds: [...scopedRuleIds], runIds: [...scopedRunIds] },
           }),
           readOptions,

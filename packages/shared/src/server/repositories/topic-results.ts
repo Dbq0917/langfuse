@@ -16,6 +16,7 @@ import {
   PUBLIC_INTERNAL_EVAL_ENVIRONMENTS,
 } from "../llm/isInternalEvalEnvironment";
 import {
+  excludeInternalEvalEnvironments,
   latestSummaryFilterSql,
   summarySourceKeySql,
   timeRangeParams,
@@ -33,7 +34,6 @@ import {
   has,
   indexOf,
   literal,
-  startsWith,
   typedValue,
   uniqCombined,
   uniqCombinedIf,
@@ -870,21 +870,7 @@ function countScope<DB, TB extends keyof DB>(
       )
       .where(column.isTrace)
       .where(eb(column.facetId, "in", facetIds))
-      .where(
-        eb.not(
-          startsWith(
-            column.environment,
-            literal(INTERNAL_EVAL_ENVIRONMENT_PREFIX),
-          ),
-        ),
-      )
-      .where(
-        eb(
-          column.environment,
-          "not in",
-          PUBLIC_INTERNAL_EVAL_ENVIRONMENTS.map((e) => literal(e)),
-        ),
-      );
+      .$call(excludeInternalEvalEnvironments(() => column.environment));
   };
 }
 

@@ -38,7 +38,10 @@ import {
   uniqCombined,
   uniqCombinedIf,
 } from "../query-ast/extensions";
-import { type TopicFacetSummariesRow } from "../query-ast/schema";
+import {
+  type TopicAssignmentsRow,
+  type TopicFacetSummariesRow,
+} from "../query-ast/schema";
 import {
   parseClickhouseUTCDateTimeFormat,
   // oxlint-disable-next-line @repo/no-restricted-clickhouse-imports -- existing use of the legacy ClickHouse query layer
@@ -874,6 +877,18 @@ function countScope<DB, TB extends keyof DB>(
   };
 }
 
+/** {@link countScope} columns of `topic_assignments`; trace-level rows carry a `trace_id`. */
+function assignmentScopeColumns(
+  eb: ExpressionBuilder<{ a: TopicAssignmentsRow }, "a">,
+): CountScopeColumns {
+  return {
+    unitStartTime: eb.ref("a.unit_start_time"),
+    isTrace: eb("a.trace_id", "!=", literal("")),
+    facetId: eb.ref("a.facet_id"),
+    environment: eb.ref("a.environment"),
+  };
+}
+
 /**
  * Distinct traces per facet and summary state; `usable` counts complete
  * summaries of the facet's version in `versions` (same order as
@@ -974,18 +989,7 @@ function summaryCountsQuery(args: {
               eb
                 .selectFrom("topic_assignments as a")
                 .select(["a.facet_id", "a.unit_hash", "a.rule_id"])
-                .$call(
-                  countScope(
-                    (eb) => ({
-                      unitStartTime: eb.ref("a.unit_start_time"),
-                      isTrace: eb("a.trace_id", "!=", literal("")),
-                      facetId: eb.ref("a.facet_id"),
-                      environment: eb.ref("a.environment"),
-                    }),
-                    window,
-                    facetIds,
-                  ),
-                )
+                .$call(countScope(assignmentScopeColumns, window, facetIds))
                 .where("a.clustering_run_id", "in", scope!.runIds)
                 .$asTuple("facet_id", "unit_hash", "rule_id"),
             ),
@@ -1024,18 +1028,7 @@ function assignmentCountsQuery(args: {
           eb("a.topic_stable_id", "!=", literal("")),
         ).as("assigned"),
       ])
-      .$call(
-        countScope(
-          (eb) => ({
-            unitStartTime: eb.ref("a.unit_start_time"),
-            isTrace: eb("a.trace_id", "!=", literal("")),
-            facetId: eb.ref("a.facet_id"),
-            environment: eb.ref("a.environment"),
-          }),
-          args.window,
-          args.facetIds,
-        ),
-      )
+      .$call(countScope(assignmentScopeColumns, args.window, args.facetIds))
       // Redundant beside the `IN` below, which never holds `''`.
       .where("a.clustering_run_id", "!=", literal(""))
       .where("a.clustering_run_id", "in", args.runIds)
